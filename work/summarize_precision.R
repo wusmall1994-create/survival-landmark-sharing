@@ -1,0 +1,11 @@
+root<-normalizePath(Sys.getenv('PM_PROJECT_ROOT','.'),mustWork=TRUE);source(file.path(root,'work/reliability_core.R'));out<-file.path(root,'outputs/reliability');scratch<-file.path(root,'work/reliability/precision');surfaces<-readRDS(file.path(root,'work/reliability/generating_surfaces.rds'));cells<-read.csv(file.path(out,'precision_simulation_design.csv'));cc0<-read.csv(file.path(out,'precision_simulation_contrasts.csv'));planned<-cells$planned_repetitions
+newplan<-planned;for(ci in cells$cell){rat<-max(cc0$MCSE[cc0$cell==ci])/cells$target_MCSE[ci];if(rat>1)newplan[ci]<-max(planned[ci]+50,50*ceiling(planned[ci]*rat^2*1.1/50))}
+changes<-data.frame(cell=cells$cell,initial_repetitions=planned,final_repetitions=newplan);write.csv(changes,file.path(out,'precision_variance_extension.csv'),row.names=FALSE)
+if(!any(newplan>planned)){cat('All planned precision targets already attained\n');quit()}
+if(!file.exists(file.path(out,'precision_initial_plan.csv')))write.csv(cells,file.path(out,'precision_initial_plan.csv'),row.names=FALSE)
+code<-parse(file.path(root,'work/precision_simulation.R'));for(e in code)if(is.call(e)&&identical(e[[1]],as.name('<-'))&&is.symbol(e[[2]])&&as.character(e[[2]])%in%c('hazards','one'))eval(e)
+grid<-do.call(rbind,lapply(which(newplan>planned),function(ci)data.frame(ci=ci,r=seq.int(planned[ci]+1,newplan[ci]))));cells$planned_repetitions<-newplan;planned<-newplan
+cl<-parallel::makePSOCKcluster(2,outfile=file.path(scratch,'extension_workers.log'));parallel::clusterExport(cl,c('root','out','scratch','surfaces','cells','grid','hazards'));invisible(parallel::clusterEvalQ(cl,source(file.path(root,'work/reliability_core.R'))));parallel::clusterExport(cl,'one');invisible(parallel::parLapplyLB(cl,seq_len(nrow(grid)),function(i)one(grid$ci[i],grid$r[i])));parallel::stopCluster(cl)
+write.csv(cells,file.path(out,'precision_simulation_design.csv'),row.names=FALSE)
+idx<-which(vapply(code,function(e)is.call(e)&&identical(e[[1]],as.name('<-'))&&is.symbol(e[[2]])&&identical(e[[2]],as.name('cc')),TRUE));stopifnot(length(idx)==1);for(e in code[idx:length(code)])eval(e)
+cat('Variance-only precision extension complete; no stopping rule based on mean improvement.\n')

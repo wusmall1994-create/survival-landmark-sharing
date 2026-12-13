@@ -1,0 +1,46 @@
+x=as.matrix(expand.grid(A=c(-1,1),H=c(-1,1),S=c(-1,1),Z=c(-1,1)))
+X=cbind(1,rep(0:1,each=16),rbind(x,x),rbind(0*x,x))
+sets=list(F0=1:6,A=1:7,HS=c(1:6,8:9),AHS=1:9,All=1:10,P2=1:10,P20=1:10,P200=1:10)
+fit=function(d,j){
+ k=sets[[j]];z=X[,k];pen=rep(0,length(k));if(j>5)pen[7:10]=c(2,20,200)[j-5]
+ b=c(-1,rep(0,length(k)-1))
+ for(i in 1:40){
+ mu=exp(drop(z%*%b))*d[,1]
+ h=crossprod(z,z*mu)+diag(pen)
+ step=solve(h,drop(crossprod(z,d[,2]-mu))-pen*b)
+ b=b+step/max(1,max(abs(step)))
+ if(max(abs(step))<1e-8)return(exp(-exp(drop(z[17:32,,drop=FALSE]%*%b))))
+ }
+ stop('fit')
+}
+run=function(i){
+ g=grid[i,];set.seed(38000+i)
+ h=drop(exp(-1+x%*%c(.25,.2,.35,.15)));q=h*exp(-g$a*switch(g$type,A=x[,1],S=x[,3],AS=x[,1]+x[,3]))
+ t=g$t/36;cum=function(u)h*pmin(t,u)+q*pmax(0,u-t)
+ w=exp(-cum(1));p=exp(cum(1)-cum(2));n=round(g$events/sum(w*(1-p))/3)
+ fold=function(){
+ r=matrix(rexp(16*n),16)
+ y=pmin(ifelse(r<h*t,r/as.vector(h),t+(r-as.vector(h)*t)/as.vector(q)),2)
+ cbind(c(rowSums(pmin(y,1)),rowSums(pmax(y-1,0))),c(rowSums(y<=1),rowSums(y>1&y<2)))
+ }
+ pred=function(d)sapply(1:8,function(j)fit(d,j))
+ a=t(replicate(600,{
+ f=lapply(1:3,function(j)fold());d=Reduce('+',f)
+ loss=Reduce('+',lapply(f,function(v){
+ b=pred(d-v);colSums(b^2*v[17:32,2]+(1-b)^2*(v[1:16,2]*(-1)+n-v[17:32,2]))
+ }))
+ s=which.min(loss[1:5]);u=which.min(loss[6:8])+5
+ b=pred(d);l=colSums((b-as.vector(p))^2*as.vector(w))/sum(w)
+ c(l,l[s],l[u],s,u,sum(d[17:32,2]),48*n-sum(d[1:16,2]))
+ }))
+ colnames(a)=c(names(sets),'Select','Tune','choice','lambda','deaths','risk')
+ data.frame(g[rep(1,nrow(a)),],N=48*n,rep=1:nrow(a),a,row.names=NULL)
+}
+grid=expand.grid(type=c('A','S','AS'),a=c(0,.2,.4,.8),events=c(100,400,800),t=36,stringsAsFactors=FALSE)
+grid=rbind(grid,expand.grid(type='AS',a=.4,events=c(100,400,800),t=c(24,30,42,48),stringsAsFactors=FALSE))
+cl=parallel::makeCluster(8)
+parallel::clusterExport(cl,c('grid','run','x','X','sets','fit'))
+r=do.call(rbind,parallel::parLapplyLB(cl,1:nrow(grid),run))
+parallel::stopCluster(cl)
+write.csv(r,'sharing.csv',row.names=FALSE)
+

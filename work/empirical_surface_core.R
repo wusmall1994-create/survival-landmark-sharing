@@ -1,0 +1,20 @@
+source(file.path(root,'work/mechanism_core.R'))
+original_design<-design
+design<-function(z,rows,type){
+ if(type!='AN')return(original_design(z,rows,type))
+ b<-sapply(1:6,function(j)as.numeric(rows$bin==j));colnames(b)<-paste0('b',1:6)
+ x<-z[rows$i,,drop=FALSE];hs<-x[,6:11,drop=FALSE]
+ cbind(b,x[,1:5,drop=FALSE],do.call(cbind,lapply(1:6,function(j)hs*as.numeric(rows$bin==j))))
+}
+surface_raw<-function(f){
+ raw<-rep(0,length(f$tf$keep));raw[f$tf$keep]<-drop(f$beta)/f$tf$scale
+ correction<-sum(f$tf$center*drop(f$beta)/f$tf$scale)
+ list(baseline=raw[1:6]-correction,fixed=raw[7:11],hs=matrix(raw[12:47],nrow=6,ncol=6),basis=f$basis)
+}
+surface_hazards<-function(z,raw,amplitude,phase_weights){
+ x<-features(z,raw$basis);avg<-drop(raw$hs%*%phase_weights)
+ co<-avg+amplitude*(raw$hs-avg)
+ eta<-drop(x[,1:5,drop=FALSE]%*%raw$fixed)+x[,6:11,drop=FALSE]%*%co
+ hz<-exp(sweep(eta,2,raw$baseline,'+'))
+ hz[,rep(1:6,each=12),drop=FALSE]
+}

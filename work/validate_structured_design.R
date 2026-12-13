@@ -1,0 +1,6 @@
+root<-normalizePath(Sys.getenv('PM_PROJECT_ROOT','.'),mustWork=TRUE);source(file.path(root,'work/structured_core.R'))
+out<-file.path(root,'outputs/theory');set.seed(2026110203);z<-emp[sample.int(nrow(emp),300),];z$freq<-1L;z$time<-72;z$event<-0L;b<-make_basis(z)
+records<-lapply(trajectory[trajectory!='Estimated annual'],function(tt){g<-cells[cells$trajectory==tt&cells$information=='N7337',];hz<-hazard_structured(z,g);err<-vapply(c(0,36),function(s){rr<-exposure_rows(z,s,72,TRUE);xx<-design(features(z,b),rr,'TV');eta<-log(hz[cbind(rr$i,pmin(72L,as.integer(ceiling(rr$t))))]);if(any(!is.finite(eta)))stop('nonfinite');fit<-qr.fitted(qr(xx),eta);max(abs(eta-fit))},0.0)
+ q<-z[1:2,];q[2,]<-q[1,];q$stage<-factor(c('Localized','Distant'),levels=levels(emp$stage));hh<-hazard_structured(q,g);be<-log(hh[2,]/hh[1,]);data.frame(trajectory=tt,global_loghazard_projection_error=err[1],landmark_loghazard_projection_error=err[2],beta_month25=be[25],beta_month37=be[37],beta_month49=be[49],beta_month72=be[72])})
+v<-do.call(rbind,records);write.csv(v,file.path(out,'structured_design_validation.csv'),row.names=FALSE);stopifnot(v$global_loghazard_projection_error[v$trajectory=='Matched constant24to72']<1e-8,v$landmark_loghazard_projection_error[v$trajectory%in%c('Matched constant24to72','Attenuation36','Reversal36','History24to36')]<1e-8);print(v)
+

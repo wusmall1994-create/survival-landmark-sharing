@@ -1,0 +1,126 @@
+suppressPackageStartupMessages({library(survival);library(splines);library(glmnet)})
+strengths<-c(.1,1,10,100)
+make_basis<-function(d)ns(rep(d$age,d$freq),df=3)
+features<-function(d,basis){
+ a<-predict(basis,d$age)
+ cbind(a,sex=as.numeric(d$sex=='Male'),year=d$year-2009,
+       h9050=as.numeric(d$hist=='9050'),h9051=as.numeric(d$hist=='9051'),h9053=as.numeric(d$hist=='9053'),
+       regional=as.numeric(d$stage=='Regional'),distant=as.numeric(d$stage=='Distant'),unknown=as.numeric(d$stage=='Unknown'))
+}
+exposure_rows<-function(d,start=0,end=72,monthly=FALSE){
+ cuts<-if(monthly)seq(start,end,by=1) else sort(unique(c(start,seq(12,60,12),end)))
+ cuts<-cuts[cuts>=start&cuts<=end]
+ ii<-jj<-ex<-ev<-tt<-numeric()
+ for(j in seq_len(length(cuts)-1L)){
+  lo<-cuts[j];hi<-cuts[j+1];ix<-which(d$time>lo)
+  ii<-c(ii,ix);jj<-c(jj,pmin(6L,as.integer(lo/12)+1L)+rep(0L,length(ix)))
+  ex<-c(ex,pmin(d$time[ix],hi)-lo)
+  ev<-c(ev,as.integer(d$event[ix]==1&d$time[ix]<=hi))
+  tt<-c(tt,rep((lo+hi)/2,length(ix)))
+ }
+ list(i=ii,bin=jj,exposure=ex,y=ev,t=tt)
+}
+design<-function(z,rows,type){
+ b<-sapply(1:6,function(j)as.numeric(rows$bin==j));colnames(b)<-paste0('b',1:6)
+ x<-z[rows$i,,drop=FALSE]
+ if(type=='PH')return(cbind(b,x))
+ fixed<-x[,1:5,drop=FALSE];hs<-x[,6:11,drop=FALSE]
+ if(type=='TV'){
+  phase<-ifelse(rows$t<12,1L,ifelse(rows$t<24,2L,3L))
+  interact<-do.call(cbind,lapply(1:3,function(j)hs*as.numeric(phase==j)))
+ }else{
+  tb<-ns(log1p(rows$t),knots=log1p(c(12,24)),Boundary.knots=log1p(c(0,72)),intercept=FALSE)
+  interact<-cbind(hs,do.call(cbind,lapply(1:3,function(j)hs*tb[,j])))
+ }
+ cbind(b,fixed,interact)
+}
+transform_fit<-function(x,w){
+ keep<-colSums(abs(x))>0;xx<-x[,keep,drop=FALSE];base<-which(keep)[seq_len(ncol(xx))]<=6
+ center<-rep(0,ncol(xx));scale<-rep(1,ncol(xx))
+ center[!base]<-colSums(xx[,!base,drop=FALSE]*w)/sum(w)
+ vv<-sweep(xx[,!base,drop=FALSE],2,center[!base],'-')
+ scale[!base]<-sqrt(colSums(vv^2*w)/sum(w));scale[scale<1e-8]<-1
+ list(x=sweep(sweep(xx,2,center,'-'),2,scale,'/'),keep=keep,center=center,scale=scale,pf=as.numeric(!base))
+}
+transform_new<-function(x,tf)sweep(sweep(x[,tf$keep,drop=FALSE],2,tf$center,'-'),2,tf$scale,'/')
+fit_path<-function(d,type,start,end,basis,penalized=TRUE){
+ rr<-exposure_rows(d,start,end,type=='SM');x<-design(features(d,basis),rr,type);w<-d$freq[rr$i]
+ tf<-transform_fit(x,w);off<-log(rr$exposure)
+ if(penalized){
+  constant<-which(tf$pf==0 & vapply(seq_len(ncol(tf$x)),function(j)max(abs(tf$x[,j]-1))<1e-12,TRUE))
+  fitcols<-setdiff(seq_len(ncol(tf$x)),constant)
+  lam<-strengths/sum(w)*sum(tf$pf)/length(fitcols)
+  fit<-glmnet(tf$x[,fitcols,drop=FALSE],rr$y,family='poisson',offset=off,weights=w,alpha=0,lambda=sort(lam,decreasing=TRUE),
+              penalty.factor=tf$pf[fitcols],standardize=FALSE,intercept=length(constant)>0,control=list(thresh=1e-9,maxit=100000))
+  co<-as.matrix(coef(fit,s=lam));beta<-matrix(0,ncol(tf$x),length(strengths));beta[fitcols,]<-co[-1,,drop=FALSE]
+  if(length(constant))beta[constant[1],]<-co[1,]
+  if(fit$jerr!=0||any(!is.finite(beta)))stop('ridge path failure')
+  null<-matrix(numeric(),ncol(x),0);converged<-TRUE;rank<-ncol(tf$x)
+ }else{
+  fit<-glm.fit(tf$x,rr$y,weights=w,offset=off,family=poisson(),control=glm.control(maxit=100,epsilon=1e-9))
+  beta<-matrix(replace(fit$coefficients,is.na(fit$coefficients),0),ncol=1)
+  ee<-eigen(crossprod(x),symmetric=TRUE);null<-ee$vectors[,ee$values<max(ee$values)*1e-10,drop=FALSE]
+  converged<-isTRUE(fit$converged)&&all(is.finite(beta));rank<-fit$rank
+ }
+ list(beta=beta,tf=tf,basis=basis,type=type,start=start,end=end,null=null,converged=converged,rank=rank)
+}
+poisson_loss<-function(f,d){
+ rr<-exposure_rows(d,f$start,f$end,f$type=='SM');x<-transform_new(design(features(d,f$basis),rr,f$type),f$tf)
+ eta<-x%*%f$beta+log(rr$exposure);mu<-exp(pmin(eta,35))
+ colSums((mu-eta*rr$y)*d$freq[rr$i])/sum(d$freq)
+}
+fit_pe<-function(d,type,start,end,penalized,basis,foldid=NULL){
+ if(!penalized){f<-fit_path(d,type,start,end,basis,FALSE);f$strength<-0;return(f)}
+ if(is.null(foldid))foldid<-sample(rep(1:3,length.out=nrow(d)))
+ loss<-matrix(0,3,length(strengths))
+ for(k in 1:3){tr<-d[foldid!=k,,drop=FALSE];va<-d[foldid==k,,drop=FALSE]
+  f<-fit_path(tr,type,start,end,make_basis(tr),TRUE);loss[k,]<-poisson_loss(f,va)
+ }
+ pick<-which.min(colMeans(loss));f<-fit_path(d,type,start,end,basis,TRUE);f$beta<-f$beta[,pick,drop=FALSE];f$strength<-strengths[pick];f
+}
+predict_pe<-function(f,d,s,h){
+ cuts<-if(f$type=='SM')seq(s,s+h,by=1) else sort(unique(c(s,seq(12,60,12),s+h)))
+ cuts<-cuts[cuts>=s&cuts<=s+h];n<-nrow(d);haz<-rep(0,n);bad<-rep(!f$converged,n)
+ for(j in seq_len(length(cuts)-1)){
+  lo<-cuts[j];hi<-cuts[j+1];rr<-list(i=seq_len(n),bin=rep(pmin(6,as.integer(lo/12)+1),n),t=rep((lo+hi)/2,n))
+  raw<-design(features(d,f$basis),rr,f$type)
+  if(ncol(f$null)>0)bad<-bad|apply(abs(raw%*%f$null)>1e-6,1,any)
+  x<-transform_new(raw,f$tf);eta<-drop(x%*%f$beta)
+  bad<-bad|!is.finite(eta);haz<-haz+(hi-lo)*exp(pmin(eta,35))
+ }
+ p<-exp(-haz);bad<-bad|!is.finite(p)|p<0|p>1
+ list(p=p,bad=bad)
+}
+ridge_cox<-function(d,basis,foldid){
+ z<-features(d,basis);w<-d$freq
+ center<-colSums(z*w)/sum(w);scale<-sqrt(colSums(sweep(z,2,center,'-')^2*w)/sum(w));scale[scale<1e-8]<-1
+ x<-sweep(sweep(z,2,center,'-'),2,scale,'/');y<-Surv(d$t,d$e);lam<-strengths/sum(w)
+ fit<-cv.glmnet(x,y,family='cox',alpha=0,lambda=sort(lam,decreasing=TRUE),weights=w,foldid=foldid,
+                standardize=FALSE,control=list(thresh=1e-9,maxit=100000),grouped=TRUE,cox.ties='breslow')
+ b<-drop(as.matrix(coef(fit,s='lambda.min')));lp<-drop(x%*%b)
+ times<-sort(unique(d$t[d$e==1]));h<-sum(vapply(times,function(t)sum(w[d$t==t&d$e==1])/sum(w[d$t>=t]*exp(lp[d$t>=t])),0.0))
+ list(b=b,center=center,scale=scale,basis=basis,h=h,strength=fit$lambda.min*sum(w))
+}
+predict_rc<-function(f,d){x<-sweep(sweep(features(d,f$basis),2,f$center,'-'),2,f$scale,'/');p<-exp(-f$h*exp(drop(x%*%f$b)));list(p=p,bad=!is.finite(p)|p<0|p>1)}
+unreg_cox<-function(d,basis){
+ x<-features(d,basis);f<-coxph(Surv(t,e)~x,data=d,weights=freq,ties='breslow',control=coxph.control(iter.max=100))
+ b<-replace(coef(f),is.na(coef(f)),0);lp<-drop(x%*%b);w<-d$freq
+ times<-sort(unique(d$t[d$e==1]));h<-sum(vapply(times,function(t)sum(w[d$t==t&d$e==1])/sum(w[d$t>=t]*exp(lp[d$t>=t])),0.0))
+ ctr<-colSums(x*w)/sum(w);xc<-sweep(x,2,ctr,'-');ee<-eigen(crossprod(xc),symmetric=TRUE)
+ null<-ee$vectors[,ee$values<max(ee$values)*1e-10,drop=FALSE]
+ list(b=b,basis=basis,h=h,null=null,center=ctr,strength=0,extreme=any(abs(b)>20))
+}
+predict_uc<-function(f,d){x<-features(d,f$basis);p<-exp(-f$h*exp(drop(x%*%f$b)));bad<-!is.finite(p)|p<0|p>1
+ if(ncol(f$null)>0)bad<-bad|apply(abs(sweep(x,2,f$center,'-')%*%f$null)>1e-6,1,any)
+ list(p=p,bad=bad)
+}
+safe_fit<-function(fun){ww<-character();err<-'';f<-tryCatch(withCallingHandlers(fun(),warning=function(w){ww<<-c(ww,conditionMessage(w));invokeRestart('muffleWarning')}),error=function(e){err<<-conditionMessage(e);NULL})
+ if(any(grepl('Convergence.*not reached|empty model',ww))){f<-NULL;err<-'Regularization path nonconvergence (including inner tuning path)'}
+ list(f=f,warnings=paste(unique(ww),collapse=' | '),error=err)
+}
+km_target<-function(d,s,h){q<-d[d$time>s,,drop=FALSE];q$t<-pmin(q$time-s,h);q$e<-as.integer(q$event==1&q$time-s<=h);f<-survfit(Surv(t,e)~1,data=q,weights=freq);ii<-findInterval(h,f$time);if(ii==0)1 else f$surv[ii]}
+prediction_or_km<-function(fit,fun,n,km){
+ if(is.null(fit$f)){r<-list(p=rep(km,n),bad=rep(TRUE,n));return(r)}
+ r<-tryCatch(fun(fit$f),error=function(e)list(p=rep(NA_real_,n),bad=rep(TRUE,n)))
+ r$p[r$bad]<-km;r
+}

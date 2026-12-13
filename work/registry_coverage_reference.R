@@ -1,0 +1,7 @@
+root<-normalizePath(Sys.getenv('PM_PROJECT_ROOT','.'),mustWork=TRUE);source(file.path(root,'work/reliability_core.R'));source(file.path(root,'work/fast_poisson.R'))
+out<-file.path(root,'outputs/theory');scratch<-file.path(root,'work/theory/reference');dir.create(scratch,recursive=TRUE,showWarnings=FALSE)
+one<-function(i){p<-file.path(scratch,sprintf('%05d.rds',i));if(file.exists(p))return(i);set.seed(2028110000+i);n<-if(i%%5%in%c(1,2))5869L else 5870L;d<-gen(n,1);v<-truth_pair(d,1,FALSE);saveRDS(data.frame(replicate=i,training_n=n,improvement=v$improvement,errors=v$errors),p);i}
+cl<-parallel::makePSOCKcluster(1,outfile=file.path(scratch,'workers.log'));parallel::clusterExport(cl,c('root','scratch'));invisible(parallel::clusterEvalQ(cl,{source(file.path(root,'work/reliability_core.R'));source(file.path(root,'work/fast_poisson.R'))}));parallel::clusterExport(cl,'one');invisible(parallel::parLapplyLB(cl,1:4000,one));parallel::stopCluster(cl)
+z<-do.call(rbind,lapply(1:4000,function(i)readRDS(file.path(scratch,sprintf('%05d.rds',i)))));write.csv(z,file.path(out,'registry_reference_repetitions.csv'),row.names=FALSE)
+write.csv(data.frame(reference=mean(z$improvement),reference_MCSE=sd(z$improvement)/sqrt(nrow(z)),repetitions=nrow(z),training_mean=mean(z$training_n),min_n=min(z$training_n),max_n=max(z$training_n)),file.path(out,'registry_reference.csv'),row.names=FALSE);cat('REGISTRY REFERENCE COMPLETE\n')
+
