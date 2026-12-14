@@ -8,4 +8,4 @@ grid<-do.call(rbind,lapply(which(newplan>planned),function(ci)data.frame(ci=ci,r
 cl<-parallel::makePSOCKcluster(2,outfile=file.path(scratch,'extension_workers.log'));parallel::clusterExport(cl,c('root','out','scratch','surfaces','cells','grid','hazards'));invisible(parallel::clusterEvalQ(cl,source(file.path(root,'work/reliability_core.R'))));parallel::clusterExport(cl,'one');invisible(parallel::parLapplyLB(cl,seq_len(nrow(grid)),function(i)one(grid$ci[i],grid$r[i])));parallel::stopCluster(cl)
 write.csv(cells,file.path(out,'precision_simulation_design.csv'),row.names=FALSE)
 idx<-which(vapply(code,function(e)is.call(e)&&identical(e[[1]],as.name('<-'))&&is.symbol(e[[2]])&&identical(e[[2]],as.name('cc')),TRUE));stopifnot(length(idx)==1);for(e in code[idx:length(code)])eval(e)
-cat('Variance-only precision extension complete; no stopping rule based on mean improvement.\n')
+cat('Precision target evaluated using paired variance; no stopping rule based on mean improvement.\n')

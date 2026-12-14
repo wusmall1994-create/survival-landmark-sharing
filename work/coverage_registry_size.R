@@ -1,11 +1,11 @@
 root<-normalizePath(Sys.getenv('PM_PROJECT_ROOT','.'),mustWork=TRUE)
 source(file.path(root,'work/reliability_core.R'));source(file.path(root,'work/fast_poisson.R'))
 out<-file.path(root,'outputs/theory');scratch<-file.path(root,'work/theory/coverage');dir.create(out,recursive=TRUE,showWarnings=FALSE);dir.create(scratch,recursive=TRUE,showWarnings=FALSE)
-contract<-c('2026-11-02 extension specified before viewing its results: one estimated annual generating surface, amplitude1,N7337,unpenalized matchedF0/L0,landmark36,horizon36.',
-'100 independent outer datasets; each original and300patientbootstraps undergo five repeated5fold CV with original spline/nuisance/fallback program. All multiplicities grouped in onefold. No invalid resample exclusion.',
-'Expected algorithm risk target approximated independently at CV training size near5869.6; compare reference at5869/5870 and distinguish population risk from finite-CV estimate. Reference MonteCarlo error reported. MCSE coverage near95percent ~.022.',
-'New experiment does not authenticate calibration,ridge,orothergenerating mechanisms. Report displacement,coverage,widths,and failures jointly. Full fallback retained. New seeds unrelated to earliercoverage.',
-'Nonparametric bootstrap can change distinct patient information. This diagnostic does not identify the cause of displacement. No coverage-based stopping;100outer,300innerfixed.')
+contract <- c(
+  'Annual hazard model with 7,337 patients. Compare F0 and L0 at month 36 over the next 36 months.',
+  'For each of 100 datasets, repeat five-fold cross-validation five times in the original sample and in 300 patient bootstraps. Keep copies of each patient in the same fold.',
+  'Estimate reference risk independently at training sizes 5,869 and 5,870. Report Monte Carlo uncertainty, coverage, width, displacement and fallback counts.'
+)
 writeLines(contract,file.path(out,'registry_coverage_contract.txt'))
 one<-function(i){path<-file.path(scratch,sprintf('%03d.rds',i));if(file.exists(path))return(i)
  set.seed(2026110200+i);d<-gen(7337,1);pt<-cv_pair(d);bb<-numeric(300);diag<-c(pt$warnings,pt$errors,pt$fallback)

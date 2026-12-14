@@ -1,10 +1,12 @@
 root<-normalizePath(Sys.getenv('PM_PROJECT_ROOT','.'),mustWork=TRUE);source(file.path(root,'work/structured_core.R'))
 out<-file.path(root,'outputs/theory');scratch<-file.path(root,'work/theory/structured');dir.create(out,recursive=TRUE,showWarnings=FALSE);dir.create(scratch,recursive=TRUE,showWarnings=FALSE)
-writeLines(c('2026-11-02 structured extension before outcome inspection. Six trajectories x three information settings plus one empirical annual cell =19cells. No new model family.',
-'Controlled constant stage logHR0.6 after24; attenuation0.6to0.2 at36; reversal0.6to-0.2 at36or48;smooth0.6to-0.2 over24to72;history-only1.4over24to36 then0.6. Other histology/stage effects matchthreephaseF0;annualbaseline usesestimatedsurface;age+0.025linear,sex+.18,year-.015. Empirical annual cell unchanged.',
-'Information settingsN7337,N7337withpre36baselinehazardx1.5,N25000. Samecasecovariates,censoringrate.0015,admin72. Exactempiricalsupport evaluation,year3+36. Changingearlyhazardschangesbothsurvivorcountandmix,notpurecausalinformationintervention.',
-'EachdatasetfitsF0_U,L0_U,F0_R,L0_R on samepatients,sameagebasis,family,KMfallback,ridgegrid.1/1/10/100withtraining3foldtuning. Separateestimatorfamilies,notclaimingridgeexplainsunpenalizedempiricaldifference.',
-'100pilotrepetitionsestimatepairedSDs;planmin400,roundup50with15percentallowanceforMCSE<=.00010forbothUandR;no mean-basedstopping. Biasvariancechangesbetweenstrategies. Allfailuresretained.'),file.path(out,'structured_simulation_contract.txt'))
+writeLines(c(
+  'Six controlled trajectories at three information levels plus one empirical annual model.',
+  'The distant-stage coefficient after month 24 is 0.6 in the control. Alternatives include attenuation, reversal, gradual change and a transient increase.',
+  'Training sizes are 7,337 and 25,000. Multiplying early hazards by 1.5 also changes the composition of survivors.',
+  'Compare unpenalized and ridge F0 and L0 fits on paired samples. Select ridge penalties by three-fold cross-validation.',
+  'Use paired standard deviations from 100 pilot samples to target MCSE <= 0.00010 with at least 400 repetitions.'
+), file.path(out, 'structured_simulation_contract.txt'))
 one<-function(ci,r){path<-file.path(scratch,sprintf('%02d_%05d.rds',ci,r));if(file.exists(path))return(path);set.seed(2027110000+ci*100000+r);g<-cells[ci,];z<-gen_structured(g);v<-fit_structured(z,g);saveRDS(v,path,compress=FALSE);path}
 cl<-parallel::makePSOCKcluster(3,outfile=file.path(scratch,'workers.log'));parallel::clusterExport(cl,c('root','scratch'));invisible(parallel::clusterEvalQ(cl,source(file.path(root,'work/structured_core.R'))));parallel::clusterExport(cl,'one')
 grid<-expand.grid(ci=seq_len(nrow(cells)),r=1:100);parallel::clusterExport(cl,'grid');invisible(parallel::parLapplyLB(cl,seq_len(nrow(grid)),function(i)one(grid$ci[i],grid$r[i])))
